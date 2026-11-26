@@ -5,7 +5,8 @@ Responsabilidad:
   entradas equivalentes, configuración documentada, métricas consistentes y reproducibilidad.
 - Evitar comparaciones directas inválidas (p. ej., costo acumulado g(n) vs evaluación local
   f(u,v) de Hill Climbing en grafos ponderados).
-- Distinguir distancia mínima (pasos), costo mínimo y costo óptimo demostrado (Sección 9.3).
+- Distinguir distancia mínima (pasos), costo mínimo, costo óptimo demostrado y
+  coincidencias circunstanciales de algoritmos sin garantía de optimalidad (p. ej. DFS).
 - Reconocer empates o ausencia de ganador único (Sección 9.6).
 - Generar conclusión automática con la estructura obligatoria:
   Criterio prioritario -> Resultados medidos -> Algoritmo favorecido -> Justificación -> Empates y limitaciones.
@@ -42,6 +43,21 @@ class ResultadoComparacion:
     justificacion: str = ""
     empates_y_limitaciones: str = ""
     conclusion_completa: str = ""
+
+
+def _df_a_markdown_seguro(df: pd.DataFrame) -> str:
+    """Convierte un DataFrame a tabla Markdown sin depender obligatoriamente de tabulate."""
+    try:
+        return df.to_markdown(index=False)
+    except ImportError:
+        columnas = [str(c) for c in df.columns]
+        encabezado = "| " + " | ".join(columnas) + " |"
+        separador = "| " + " | ".join(["---"] * len(columnas)) + " |"
+        filas_md = [
+            "| " + " | ".join(str(val).replace("|", "\\|") for val in fila) + " |"
+            for fila in df.itertuples(index=False, name=None)
+        ]
+        return "\n".join([encabezado, separador] + filas_md)
 
 
 def _verificar_coherencia(
@@ -90,9 +106,7 @@ def _verificar_coherencia(
         {
             "Condición": "Reproducibilidad",
             "Estado": "Cumple",
-            "Detalle": (
-                f"Ejecución determinista o con semilla aleatoria fijada (semilla={cfg.semilla})."
-            ),
+            "Detalle": f"Ejecución determinista o con semilla aleatoria fijada (semilla={cfg.semilla}).",
         },
     ]
 
@@ -165,7 +179,6 @@ def _comparar_busqueda_caminos(
 
     exitosos = [r for r in resultados.values() if r.exito]
     analisis: List[str] = []
-
     criterio_prio = plan.criterio_principal or cfg.criterio_comparacion
 
     if not exitosos:
@@ -184,7 +197,6 @@ def _comparar_busqueda_caminos(
         )
         analisis.append("No existe camino válido entre origen y destino; se demuestra inalcanzabilidad.")
     else:
-        # Distinguir distancia mínima vs costo mínimo vs costo óptimo demostrado
         min_pasos = min(r.longitud_camino for r in exitosos if r.longitud_camino is not None)
         algs_min_pasos = [r.algoritmo for r in exitosos if r.longitud_camino == min_pasos]
 
@@ -201,7 +213,6 @@ def _comparar_busqueda_caminos(
             f"Costo mínimo entre las alternativas ejecutadas: {round(min_costo, 4)}, logrado por {', '.join(algs_min_costo)}."
         )
 
-        # Verificar evidencia de optimalidad de costo
         evidencia_optimo = []
         if "UCS" in resultados and resultados["UCS"].exito and prob.costos_no_negativos:
             evidencia_optimo.append("UCS (costos no negativos)")
@@ -217,7 +228,7 @@ def _comparar_busqueda_caminos(
                 "garantiza optimalidad en costo ponderado (BFS/DFS ignoran pesos y Greedy ignora g(n))."
             )
 
-        if min_pasos is not None and len(set(algs_min_pasos) ^ set(algs_min_costo)) > 0:
+        if len(set(algs_min_pasos) ^ set(algs_min_costo)) > 0:
             analisis.append(
                 "Contraste clave: la ruta con menor número de pasos NO coincide con la de menor costo total "
                 "en todos los algoritmos."
@@ -229,30 +240,96 @@ def _comparar_busqueda_caminos(
                 f"nodos ({', '.join(algs_min_exp)})."
             )
 
-        # Selección de algoritmo favorecido según el criterio prioritario del experimento
+        notas_circunstanciales: List[str] = []
+
         if cfg.objetivo_usuario == "pocos_pasos":
+            # En distancia mínima (aristas), BFS garantiza optimalidad; DFS puede igualar pasos por orden de vecinos.
+            garantizan_pasos = {"BFS"}
+            if not prob.tiene_costos_explicitos or prob.tipo_formato == "laberinto":
+                garantizan_pasos.add("UCS")
             candidatos = [r for r in exitosos if r.longitud_camino == min_pasos]
-            candidatos.sort(key=lambda r: (r.nodos_expandidos, r.tiempo_ms))
-            favorecidos = [
-                r.algoritmo
-                for r in candidatos
-                if r.longitud_camino == candidatos[0].longitud_camino
-                and r.nodos_expandidos == candidatos[0].nodos_expandidos
-            ]
-            razon_criterio = f"menor longitud de camino ({min_pasos} pasos) y menor expansión ({candidatos[0].nodos_expandidos} nodos)"
+            con_garantia = [r for r in candidatos if r.algoritmo in garantizan_pasos]
+
+            if con_garantia:
+                con_garantia.sort(key=lambda r: (r.nodos_expandidos, r.tiempo_ms))
+                mejor = con_garantia[0]
+                favorecidos = [
+                    r.algoritmo
+                    for r in con_garantia
+                    if r.nodos_expandidos == mejor.nodos_expandidos
+                ]
+                sin_garantia_misma_dist = [
+                    r for r in candidatos if r.algoritmo not in garantizan_pasos
+                ]
+                for r_sg in sin_garantia_misma_dist:
+                    if r_sg.nodos_expandidos < mejor.nodos_expandidos:
+                        notas_circunstanciales.append(
+                            f"{r_sg.algoritmo} igualó la distancia mínima ({min_pasos} pasos) con menos "
+                            f"expansiones ({r_sg.nodos_expandidos} vs {mejor.nodos_expandidos}), pero de forma "
+                            "circunstancial según el orden de vecinos en la lista de adyacencia (sin garantía general)."
+                        )
+                    else:
+                        notas_circunstanciales.append(
+                            f"{r_sg.algoritmo} también alcanzó {min_pasos} pasos, aunque sin garantía metodológica."
+                        )
+                razon_criterio = (
+                    f"garantizar la distancia mínima ({min_pasos} pasos) con {mejor.nodos_expandidos} nodos expandidos"
+                )
+            else:
+                candidatos.sort(key=lambda r: (r.nodos_expandidos, r.tiempo_ms))
+                favorecidos = [
+                    r.algoritmo
+                    for r in candidatos
+                    if r.nodos_expandidos == candidatos[0].nodos_expandidos
+                ]
+                razon_criterio = (
+                    f"menor longitud observada ({min_pasos} pasos) y {candidatos[0].nodos_expandidos} nodos expandidos"
+                )
+
         elif cfg.objetivo_usuario == "costo_minimo":
+            # En costo mínimo, priorizar algoritmos con garantía metodológica (UCS, A*) cuando alcanzan min_costo.
+            garantizan_costo = set()
+            if prob.costos_no_negativos:
+                garantizan_costo.update(["UCS", "A*"])
             candidatos = [r for r in exitosos if r.costo_total == min_costo]
-            candidatos.sort(key=lambda r: (r.nodos_expandidos, r.tiempo_ms))
-            favorecidos = [
-                r.algoritmo
-                for r in candidatos
-                if r.costo_total == candidatos[0].costo_total
-                and r.nodos_expandidos == candidatos[0].nodos_expandidos
-            ]
-            razon_criterio = (
-                f"menor costo total ({round(min_costo, 4)}) y menor cantidad de nodos expandidos "
-                f"({candidatos[0].nodos_expandidos})"
-            )
+            con_garantia = [r for r in candidatos if r.algoritmo in garantizan_costo]
+
+            if con_garantia:
+                con_garantia.sort(key=lambda r: (r.nodos_expandidos, r.tiempo_ms))
+                mejor = con_garantia[0]
+                favorecidos = [
+                    r.algoritmo
+                    for r in con_garantia
+                    if r.nodos_expandidos == mejor.nodos_expandidos
+                ]
+                sin_garantia_mismo_costo = [
+                    r for r in candidatos if r.algoritmo not in garantizan_costo
+                ]
+                for r_sg in sin_garantia_mismo_costo:
+                    if r_sg.nodos_expandidos < mejor.nodos_expandidos:
+                        notas_circunstanciales.append(
+                            f"{r_sg.algoritmo} coincidió en el costo mínimo ({round(min_costo, 4)}) con menos "
+                            f"expansiones ({r_sg.nodos_expandidos} vs {mejor.nodos_expandidos}), pero sin considerar "
+                            "pesos ni demostrar optimalidad (resultado dependiente del orden de exploración)."
+                        )
+                    else:
+                        notas_circunstanciales.append(
+                            f"{r_sg.algoritmo} también obtuvo costo {round(min_costo, 4)} de manera incidental."
+                        )
+                razon_criterio = (
+                    f"demostrar el costo mínimo ({round(min_costo, 4)}) con {mejor.nodos_expandidos} nodos expandidos"
+                )
+            else:
+                candidatos.sort(key=lambda r: (r.nodos_expandidos, r.tiempo_ms))
+                favorecidos = [
+                    r.algoritmo
+                    for r in candidatos
+                    if r.nodos_expandidos == candidatos[0].nodos_expandidos
+                ]
+                razon_criterio = (
+                    f"menor costo observado ({round(min_costo, 4)}) y {candidatos[0].nodos_expandidos} nodos expandidos"
+                )
+
         else:  # exploracion_heuristica / exploracion_comparada
             candidatos = sorted(
                 exitosos,
@@ -282,17 +359,17 @@ def _comparar_busqueda_caminos(
             for r in resultados.values()
         )
         justificacion = (
-            f"Bajo el criterio prioritario '{criterio_prio}', destaca {favorecido} al lograr {razon_criterio}."
+            f"Bajo el criterio prioritario '{criterio_prio}', destaca {favorecido} al {razon_criterio}."
         )
 
-        notas_lim: List[str] = []
+        notas_lim: List[str] = list(notas_circunstanciales)
         if len(favorecidos) > 1:
             notas_lim.append(
                 f"Se presentó empate en las métricas principales entre {' y '.join(favorecidos)}."
             )
         if len(algs_min_costo) > 1 or len(algs_min_pasos) > 1:
             notas_lim.append(
-                "Distintos algoritmos pueden empatar en calidad de ruta y diferenciarse únicamente en nodos expandidos."
+                "Distintos algoritmos pueden empatar en calidad de ruta y diferenciarse en garantía de optimalidad o nodos expandidos."
             )
         if not prob.tiene_costos_explicitos and prob.tipo_formato != "laberinto":
             notas_lim.append(
@@ -494,7 +571,6 @@ def graficar_comparacion(
         fig.tight_layout()
         return fig
 
-    # Grupo optimización
     fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.2), dpi=110)
     colores = ["#27ae60", "#2980b9", "#e67e22"][: len(algs)]
 
@@ -553,7 +629,7 @@ def generar_reporte_markdown(
 
     lineas.extend(["", "## Tabla Comparativa", ""])
     if not comp.tabla_comparativa.empty:
-        lineas.append(comp.tabla_comparativa.to_markdown(index=False))
+        lineas.append(_df_a_markdown_seguro(comp.tabla_comparativa))
 
     lineas.extend(["", "## Conclusión Automática", "", comp.conclusion_completa, ""])
 

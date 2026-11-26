@@ -11,6 +11,8 @@ Flujo obligatorio de 6 módulos:
 6. Comparación cuantitativa coherente y conclusión automática fundamentada.
 """
 
+from typing import Dict, Optional
+
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
@@ -73,7 +75,7 @@ _inicializar_estado()
 # BARRA LATERAL: Control de sesión y resumen de flujo
 # ==============================================================================
 with st.sidebar:
-    st.title("🧠 Sistema Experto IA")
+    st.title(" Sistema Experto IA")
     st.caption("IA Simbólica (Offline) • Búsqueda y Optimización")
     st.markdown("---")
     st.markdown(
@@ -86,7 +88,7 @@ with st.sidebar:
         "6. Comparación y conclusión"
     )
     st.markdown("---")
-    if st.button("🔄 Reiniciar proceso y cargar nuevo JSON", use_container_width=True):
+    if st.button(" Reiniciar proceso y cargar nuevo JSON", use_container_width=True):
         _reiniciar_aplicacion()
 
 st.title("Sistema Experto para Selección, Ejecución y Comparación de Algoritmos")
@@ -122,7 +124,7 @@ with col_m1b:
         st.code(archivo.contenido_crudo or "(vacío)", language="json")
 
 if not archivo.exito or archivo.datos is None:
-    st.error(f"❌ Error en Módulo 1 (Carga): {archivo.error_carga}")
+    st.error(f" Error en Módulo 1 (Carga): {archivo.error_carga}")
     st.stop()
 
 # ==============================================================================
@@ -133,7 +135,7 @@ prob: ProblemaValidado = validar_y_analizar(archivo.datos)
 st.session_state["problema_validado"] = prob
 
 if not prob.valido:
-    st.error("❌ El archivo JSON fue rechazado por el validador del Módulo 2:")
+    st.error(" El archivo JSON fue rechazado por el validador del Módulo 2:")
     for err in prob.errores:
         st.error(f"• {err}")
     if prob.advertencias:
@@ -143,7 +145,7 @@ if not prob.valido:
     st.stop()
 
 st.success(
-    f"✅ Archivo válido. Formato detectado: **`{prob.tipo_formato}`** | "
+    f" Archivo válido. Formato detectado: **`{prob.tipo_formato}`** | "
     f"Estructura: **`{prob.estructura}`**"
 )
 for adv in prob.advertencias:
@@ -185,7 +187,6 @@ objetivo_sel = st.selectbox(
     key="sel_objetivo_m3",
 )
 
-# Detectar progresivamente si el usuario desea cargar heurística manual
 desea_h_flag = False
 if (
     prob.tipo_formato in ("grafo_ponderado",)
@@ -211,7 +212,7 @@ col_idx = 0
 for q in preguntas:
     qid = q["id"]
     if qid == "desea_cargar_heuristica":
-        continue  # Ya renderizado arriba para habilitar carga progresiva inmediata
+        continue
 
     target_col = cols_q[col_idx % 2]
     col_idx += 1
@@ -272,7 +273,7 @@ for q in preguntas:
                 key=f"q_{qid}",
             )
 
-if st.button("🧩 Validar parámetros e inferir experimento (Módulo 4)", type="primary"):
+if st.button(" Validar parámetros e inferir experimento (Módulo 4)", type="primary"):
     cfg: ConfiguracionUsuario = construir_y_validar_configuracion(prob, respuestas_m3)
     st.session_state["config_usuario"] = cfg
     if cfg.valido:
@@ -283,7 +284,7 @@ if st.button("🧩 Validar parámetros e inferir experimento (Módulo 4)", type=
     st.session_state["resultados_ejecucion"] = None
     st.session_state["comparacion"] = None
 
-cfg_actual: ConfiguracionUsuario | None = st.session_state.get("config_usuario")
+cfg_actual: Optional[ConfiguracionUsuario] = st.session_state.get("config_usuario")
 if cfg_actual is None:
     st.stop()
 
@@ -292,19 +293,19 @@ if not cfg_actual.valido:
         st.error(f"❌ Error en parámetros (Módulo 3): {err}")
     st.stop()
 
-with st.expander("📋 Preguntas y respuestas estructuradas (Módulo 3)", expanded=False):
+with st.expander(" Preguntas y respuestas estructuradas (Módulo 3)", expanded=False):
     st.table(pd.DataFrame(cfg_actual.preguntas_respuestas))
 
 # ==============================================================================
 # MÓDULO 4: Sistema experto simbólico (Reglas IF-THEN y Plan Experimental)
 # ==============================================================================
-plan_actual: PlanExperimental | None = st.session_state.get("plan_experimental")
+plan_actual: Optional[PlanExperimental] = st.session_state.get("plan_experimental")
 if plan_actual is None:
     st.stop()
 
 st.header("4. Inferencia simbólica y diseño experimental (Reglas IF–THEN)")
 for adv in plan_actual.advertencias_experimento:
-    st.warning(f"⚠️ {adv}")
+    st.warning(f" {adv}")
 
 st.subheader(plan_actual.nombre_experimento)
 col_p1, col_p2 = st.columns(2)
@@ -356,8 +357,8 @@ if st.button("🚀 Ejecutar experimento y generar trazas (Módulo 5 y 6)", type=
 # ==============================================================================
 # MÓDULO 5: Ejecución aislada, trazas y gráficas individuales
 # ==============================================================================
-resultados_exec: dict[str, ResultadoAlgoritmo] | None = st.session_state.get("resultados_ejecucion")
-comp_exec: ResultadoComparacion | None = st.session_state.get("comparacion")
+resultados_exec: Optional[Dict[str, ResultadoAlgoritmo]] = st.session_state.get("resultados_ejecucion")
+comp_exec: Optional[ResultadoComparacion] = st.session_state.get("comparacion")
 
 if not resultados_exec or not comp_exec:
     st.stop()
@@ -371,7 +372,6 @@ for tab, (alg, res) in zip(tabs, resultados_exec.items()):
         if res.notas_interpretacion:
             st.caption(f"ℹ️ {res.notas_interpretacion}")
 
-        # 5. Resumen numérico + 6. Condición de terminación
         m1, m2, m3, m4, m5 = st.columns(5)
         m1.metric("Éxito", "Sí" if res.exito else "Sin camino")
         m2.metric("Pasos / Iter.", res.longitud_camino if res.longitud_camino is not None else res.iteraciones)
@@ -388,18 +388,16 @@ for tab, (alg, res) in zip(tabs, resultados_exec.items()):
         st.write(f"**Ruta objetivo / Mejor solución:** `{res.mejor_solucion_str}`")
         st.write(f"**{res.tipo_orden_busqueda}:** `{' -> '.join(res.orden_busqueda)}`")
 
-        # 1. Representación gráfica individual
         fig_ind = graficar_resultado_individual(prob, cfg_actual, res)
         st.pyplot(fig_ind, use_container_width=False)
         plt.close(fig_ind)
 
-        # 2. Tabla de iteraciones exacta (Sección 8.2)
         st.markdown("#### Tabla de iteraciones (Traza completa)")
         st.dataframe(res.tabla_traza, use_container_width=True, hide_index=True)
 
         csv_traza = res.tabla_traza.to_csv(index=False).encode("utf-8")
         st.download_button(
-            label=f"⬇️ Descargar traza de {alg} (CSV)",
+            label=f" Descargar traza de {alg} (CSV)",
             data=csv_traza,
             file_name=f"traza_{alg.lower().replace(' ', '_').replace('*', 'star')}.csv",
             mime="text/csv",
@@ -415,7 +413,7 @@ with st.expander("🔍 Verificación de condiciones coherentes de comparación (
     st.dataframe(pd.DataFrame(comp_exec.condiciones_verificadas), use_container_width=True, hide_index=True)
 
 if not comp_exec.comparacion_valida:
-    st.error(f"⚠️ Comparación directa bloqueada: {comp_exec.motivo_invalidez}")
+    st.error(f" Comparación directa bloqueada: {comp_exec.motivo_invalidez}")
     st.info(
         "Para comparar de manera coherente, selecciona algoritmos del mismo grupo de evaluación "
         "(Búsqueda de caminos u Optimización)."
@@ -443,7 +441,7 @@ else:
         archivo.nombre_archivo, prob, cfg_actual, plan_actual, resultados_exec, comp_exec
     )
     st.download_button(
-        label="📄 Descargar reporte comparativo del experimento (.md)",
+        label=" Descargar reporte comparativo del experimento (.md)",
         data=reporte_md.encode("utf-8"),
         file_name="reporte_comparativo_experimento.md",
         mime="text/markdown",
