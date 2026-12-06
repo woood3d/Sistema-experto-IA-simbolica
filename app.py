@@ -44,7 +44,7 @@ from src.mod6_comparador import (
 
 st.set_page_config(
     page_title="Sistema Experto IA — Búsqueda y Optimización",
-    page_icon="🧠",
+    page_icon=":material/neurology:",
     layout="wide",
 )
 
@@ -76,34 +76,44 @@ _inicializar_estado()
 # ==============================================================================
 # BARRA LATERAL: Control de sesión y resumen de flujo
 # ==============================================================================
-with st.sidebar:
-    st.title(" Sistema Experto IA")
-    st.caption("IA Simbólica (Offline) • Búsqueda y Optimización")
-    st.markdown("---")
-    st.markdown(
-        "**Flujo de módulos:**\n"
-        "1. Carga de JSON\n"
-        "2. Análisis y validación\n"
-        "3. Preguntas dinámicas\n"
-        "4. Reglas IF–THEN\n"
-        "5. Ejecución y trazas\n"
-        "6. Comparación y conclusión"
-    )
-    st.markdown("---")
-    if st.button(" Reiniciar proceso y cargar nuevo JSON", use_container_width=True):
-        _reiniciar_aplicacion()
+def _paso(numero: int, titulo: str, descripcion: str, icono: str) -> None:
+    """Encabezado uniforme para cada uno de los seis módulos."""
+    st.space("small")
+    st.header(f"{numero}. {titulo}", icon=icono, divider="violet")
+    st.caption(descripcion)
 
-st.title("Sistema Experto para Selección, Ejecución y Comparación de Algoritmos")
+
+with st.sidebar:
+    st.title("Sistema experto", icon=":material/neurology:")
+    st.caption("IA simbólica sin conexión · Búsqueda y optimización")
+    st.subheader("Recorrido")
+    st.markdown(
+        ":material/upload_file: 1. Carga de JSON\n\n"
+        ":material/fact_check: 2. Análisis y validación\n\n"
+        ":material/quiz: 3. Preguntas dinámicas\n\n"
+        ":material/account_tree: 4. Reglas IF–THEN\n\n"
+        ":material/play_circle: 5. Ejecución y trazas\n\n"
+        ":material/leaderboard: 6. Comparación y conclusión"
+    )
+    st.space("medium")
+    if st.button("Reiniciar proceso", icon=":material/restart_alt:", width="stretch"):
+        _reiniciar_aplicacion()
+    st.caption("Borra el archivo y los resultados para empezar de nuevo.")
+
+st.title("Selección y comparación de algoritmos", icon=":material/hub:")
 st.markdown(
-    "Carga un problema en formato **JSON** (grafo simple, ponderado, con heurística, árbol, laberinto "
-    "u optimización discreta) para analizar sus propiedades, inferir el experimento mediante reglas **IF–THEN**, "
-    "ejecutar las técnicas con trazabilidad completa y generar conclusiones basadas en evidencia."
+    "Sube un problema en **JSON**, responde unas preguntas y el sistema experto elegirá, ejecutará "
+    "y comparará los algoritmos adecuados."
+)
+st.markdown(
+    ":violet-badge[Grafos y árboles] :blue-badge[Laberintos] "
+    ":green-badge[Heurísticas] :orange-badge[Optimización]"
 )
 
 # ==============================================================================
 # MÓDULO 1: Carga de archivos JSON
 # ==============================================================================
-st.header("1. Carga de datos JSON")
+_paso(1, "Carga de datos", "Selecciona el archivo con el problema que quieres resolver.", ":material/upload_file:")
 archivo_subido = st.file_uploader(
     "Selecciona un archivo .json desde tu equipo",
     type=["json"],
@@ -112,7 +122,10 @@ archivo_subido = st.file_uploader(
 )
 
 if archivo_subido is None:
-    st.info("Sube un archivo `.json` (por ejemplo cualquiera de la carpeta `ejemplos_json/`) para iniciar.")
+    st.info(
+        "Sube un archivo `.json` para comenzar. En la carpeta `ejemplos_json/` hay casos listos para probar.",
+        icon=":material/lightbulb:",
+    )
     st.stop()
 
 archivo: ArchivoCargado = cargar_desde_bytes(archivo_subido.name, archivo_subido.getvalue())
@@ -130,11 +143,11 @@ if st.session_state.get("huella_archivo") != huella:
     _descartar_inferencia()
     st.session_state["huella_archivo"] = huella
 
-col_m1a, col_m1b = st.columns([2, 1])
-with col_m1a:
-    st.write(f"**Archivo recibido:** `{archivo.nombre_archivo}` ({archivo.tamano_bytes} bytes)")
-with col_m1b:
-    with st.expander("Ver contenido JSON crudo"):
+with st.container(border=True):
+    st.markdown(
+        f":material/description: **{archivo.nombre_archivo}** &nbsp; :gray-badge[{archivo.tamano_bytes} bytes]"
+    )
+    with st.expander("Ver contenido JSON", icon=":material/data_object:"):
         st.code(archivo.contenido_crudo or "(vacío)", language="json")
 
 if not archivo.exito or archivo.datos is None:
@@ -144,12 +157,12 @@ if not archivo.exito or archivo.datos is None:
 # ==============================================================================
 # MÓDULO 2: Identificación, análisis y validación
 # ==============================================================================
-st.header("2. Análisis estructural y validación")
+_paso(2, "Análisis y validación", "Qué se detectó en el archivo y qué algoritmos pueden usarse.", ":material/fact_check:")
 prob: ProblemaValidado = validar_y_analizar(archivo.datos)
 st.session_state["problema_validado"] = prob
 
 if not prob.valido:
-    st.error(" El archivo JSON fue rechazado por el validador del Módulo 2:")
+    st.error("El archivo JSON fue rechazado por el validador del Módulo 2:")
     for err in prob.errores:
         st.error(f"• {err}")
     if prob.advertencias:
@@ -159,38 +172,36 @@ if not prob.valido:
     st.stop()
 
 st.success(
-    f" Archivo válido. Formato detectado: **`{prob.tipo_formato}`** | "
+    f"Archivo válido. Formato detectado: **`{prob.tipo_formato}`** | "
     f"Estructura: **`{prob.estructura}`**"
 )
 for adv in prob.advertencias:
-    st.warning(f"⚠️ {adv}")
+    st.warning(adv, icon=":material/warning:")
 
-col_h, col_c = st.columns(2)
-with col_h:
-    st.subheader("Resumen de hechos detectados")
-    df_hechos = pd.DataFrame(
-        [{"Hecho": k, "Valor": str(v)} for k, v in prob.hechos.items()]
-    )
-    st.dataframe(df_hechos, use_container_width=True, hide_index=True)
+tab_comp, tab_hechos = st.tabs(
+    [":material/checklist: Compatibilidad por algoritmo", ":material/info: Hechos detectados"]
+)
+with tab_hechos:
+    df_hechos = pd.DataFrame([{"Hecho": k, "Valor": str(v)} for k, v in prob.hechos.items()])
+    st.dataframe(df_hechos, width="stretch", hide_index=True)
 
-with col_c:
-    st.subheader("Compatibilidad técnica por algoritmo")
+with tab_comp:
     df_comp = pd.DataFrame(
         [
             {
                 "Algoritmo": alg,
-                "Estado": "Compatible" if info["compatible"] else "Incompatible",
+                "Estado": "✅ Compatible" if info["compatible"] else "⛔ Incompatible",
                 "Explicación": info["motivo"],
             }
             for alg, info in prob.compatibilidad_tecnicas.items()
         ]
     )
-    st.dataframe(df_comp, use_container_width=True, hide_index=True)
+    st.dataframe(df_comp, width="stretch", hide_index=True)
 
 # ==============================================================================
 # MÓDULO 3: Preguntas contextuales dinámicas y progresivas
 # ==============================================================================
-st.header("3. Preguntas dinámicas del contexto")
+_paso(3, "Preguntas del contexto", "Solo se pide la información que falta para tu objetivo.", ":material/quiz:")
 opciones_obj = obtener_opciones_objetivo(prob)
 etiquetas_obj = {cod: desc for cod, desc in opciones_obj}
 
@@ -223,8 +234,8 @@ respuestas_m3 = {"objetivo_usuario": objetivo_sel}
 if desea_h_flag:
     respuestas_m3["desea_cargar_heuristica"] = True
 
-st.markdown("##### Parámetros requeridos para el formato y objetivo seleccionados:")
-cols_q = st.columns(2)
+st.markdown("##### Parámetros del experimento")
+cols_q = st.columns(2, gap="medium")
 col_idx = 0
 
 for q in preguntas:
@@ -295,7 +306,7 @@ if st.session_state.get("respuestas_validadas") not in (None, respuestas_m3):
     _descartar_inferencia()
     st.info("Cambiaste los parámetros: vuelve a validarlos para actualizar el experimento.")
 
-if st.button(" Validar parámetros e inferir experimento (Módulo 4)", type="primary"):
+if st.button("Validar parámetros e inferir experimento", type="primary", icon=":material/auto_awesome:"):
     cfg: ConfiguracionUsuario = construir_y_validar_configuracion(prob, respuestas_m3)
     st.session_state["config_usuario"] = cfg
     st.session_state["respuestas_validadas"] = dict(respuestas_m3)
@@ -313,10 +324,10 @@ if cfg_actual is None:
 
 if not cfg_actual.valido:
     for err in cfg_actual.errores:
-        st.error(f"❌ Error en parámetros (Módulo 3): {err}")
+        st.error(f"Error en parámetros (Módulo 3): {err}", icon=":material/error:")
     st.stop()
 
-with st.expander(" Preguntas y respuestas estructuradas (Módulo 3)", expanded=False):
+with st.expander("Resumen de preguntas y respuestas", icon=":material/list_alt:"):
     st.table(pd.DataFrame(cfg_actual.preguntas_respuestas))
 
 # ==============================================================================
@@ -326,24 +337,26 @@ plan_actual: Optional[PlanExperimental] = st.session_state.get("plan_experimenta
 if plan_actual is None:
     st.stop()
 
-st.header("4. Inferencia simbólica y diseño experimental (Reglas IF–THEN)")
+_paso(4, "Diseño del experimento", "Reglas IF–THEN activadas y plan propuesto antes de ejecutar.", ":material/account_tree:")
 for adv in plan_actual.advertencias_experimento:
-    st.warning(f" {adv}")
+    st.warning(adv, icon=":material/warning:")
 
 st.subheader(plan_actual.nombre_experimento)
-col_p1, col_p2 = st.columns(2)
+col_p1, col_p2 = st.columns(2, gap="medium")
 with col_p1:
-    st.info(f"**Pregunta experimental:**\n{plan_actual.pregunta_experimental}")
-    st.success(f"**Hipótesis previa comprobable:**\n{plan_actual.hipotesis}")
+    st.info(f"**Pregunta experimental**\n\n{plan_actual.pregunta_experimental}", icon=":material/help:")
 with col_p2:
+    st.success(f"**Hipótesis previa comprobable**\n\n{plan_actual.hipotesis}", icon=":material/science:")
+with st.container(border=True):
     st.markdown(f"**Criterio principal:** {plan_actual.criterio_principal}")
     st.markdown(f"**Condiciones de optimalidad:** {plan_actual.condiciones_optimalidad}")
-    st.markdown("**Condiciones comunes:** " + " | ".join(plan_actual.condiciones_comunes))
+    st.markdown("**Condiciones comunes:** " + " · ".join(plan_actual.condiciones_comunes))
+    st.markdown("**Métricas:** " + " · ".join(plan_actual.metricas_comunes))
 
 st.markdown("#### Reglas IF–THEN activadas y justificación")
 for regla in plan_actual.reglas_activadas:
     with st.container(border=True):
-        st.markdown(f"**{regla.id_regla}**")
+        st.markdown(f":violet-badge[{regla.id_regla}]")
         st.code(f"SI {regla.condicion_if}\nENTONCES {regla.accion_then}", language="text")
         st.caption(f"Justificación: {regla.justificacion}")
 
@@ -359,7 +372,7 @@ with col_desc:
         df_desc = pd.DataFrame(
             [{"Técnica": k, "Motivo del descarte": v} for k, v in plan_actual.tecnicas_descartadas.items()]
         )
-        st.dataframe(df_desc, use_container_width=True, hide_index=True)
+        st.dataframe(df_desc, width="stretch", hide_index=True)
 
 algoritmos_a_ejecutar = st.multiselect(
     "Algoritmos a ejecutar en este experimento (preseleccionados por el motor experto):",
@@ -368,7 +381,7 @@ algoritmos_a_ejecutar = st.multiselect(
     help="Puedes ajustar la selección entre técnicas compatibles para probar contrastes adicionales.",
 )
 
-if st.button("🚀 Ejecutar experimento y generar trazas (Módulo 5 y 6)", type="primary"):
+if st.button("Ejecutar experimento y generar trazas", type="primary", icon=":material/play_arrow:"):
     if not algoritmos_a_ejecutar:
         st.error("Debes seleccionar al menos un algoritmo compatible para ejecutar.")
     else:
@@ -386,41 +399,43 @@ comp_exec: Optional[ResultadoComparacion] = st.session_state.get("comparacion")
 if not resultados_exec or not comp_exec:
     st.stop()
 
-st.header("5. Ejecución individual, trazas y representaciones gráficas")
-tabs = st.tabs([f"🔹 {alg}" for alg in resultados_exec.keys()])
+_paso(5, "Resultados por algoritmo", "Métricas, gráfica y traza paso a paso de cada ejecución.", ":material/play_circle:")
+tabs = st.tabs([f":material/route: {alg}" for alg in resultados_exec.keys()])
 
 for tab, (alg, res) in zip(tabs, resultados_exec.items()):
     with tab:
         st.subheader(f"Evidencias individuales: {alg}")
         if res.notas_interpretacion:
-            st.caption(f"ℹ️ {res.notas_interpretacion}")
+            st.caption(f":material/info: {res.notas_interpretacion}")
 
         m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric("Éxito", "Sí" if res.exito else "Sin camino")
-        m2.metric("Pasos / Iter.", res.longitud_camino if res.longitud_camino is not None else res.iteraciones)
+        m1.metric("Éxito", "Sí" if res.exito else "Sin camino", border=True)
+        m2.metric("Pasos / Iter.", res.longitud_camino if res.longitud_camino is not None else res.iteraciones, border=True)
         m3.metric(
             "Costo / Valor obj.",
             f"{res.costo_total:g}"
             if res.costo_total is not None
             else (f"{res.mejor_valor_objetivo:g}" if res.mejor_valor_objetivo is not None else "N/A"),
+            border=True,
         )
-        m4.metric("Expandidos / Eval.", res.evaluaciones_objetivo or res.nodos_expandidos)
-        m5.metric("Tiempo (ms)", f"{res.tiempo_ms}")
+        m4.metric("Expandidos / Eval.", res.evaluaciones_objetivo or res.nodos_expandidos, border=True)
+        m5.metric("Tiempo (ms)", f"{res.tiempo_ms}", border=True)
 
         st.write(f"**Condición de terminación:** `{res.condicion_terminacion}` | **Memoria pico:** `{res.memoria_pico_kb} KB`")
         st.write(f"**Ruta objetivo / Mejor solución:** `{res.mejor_solucion_str}`")
         st.write(f"**{res.tipo_orden_busqueda}:** `{' -> '.join(res.orden_busqueda)}`")
 
         fig_ind = graficar_resultado_individual(prob, cfg_actual, res)
-        st.pyplot(fig_ind, use_container_width=False)
+        st.pyplot(fig_ind, width="content")
         plt.close(fig_ind)
 
         st.markdown("#### Tabla de iteraciones (Traza completa)")
-        st.dataframe(res.tabla_traza, use_container_width=True, hide_index=True)
+        st.dataframe(res.tabla_traza, width="stretch", hide_index=True)
 
         csv_traza = res.tabla_traza.to_csv(index=False).encode("utf-8")
         st.download_button(
-            label=f" Descargar traza de {alg} (CSV)",
+            label=f"Descargar traza de {alg} (CSV)",
+            icon=":material/download:",
             data=csv_traza,
             file_name=f"traza_{alg.lower().replace(' ', '_').replace('*', 'star')}.csv",
             mime="text/csv",
@@ -430,20 +445,20 @@ for tab, (alg, res) in zip(tabs, resultados_exec.items()):
 # ==============================================================================
 # MÓDULO 6: Comparación coherente y conclusión automática
 # ==============================================================================
-st.header("6. Comparación de desempeño y conclusión automática")
+_paso(6, "Comparación y conclusión", "Resultados comparados bajo las mismas condiciones.", ":material/leaderboard:")
 
-with st.expander("🔍 Verificación de condiciones coherentes de comparación (Sección 9.4)", expanded=False):
-    st.dataframe(pd.DataFrame(comp_exec.condiciones_verificadas), use_container_width=True, hide_index=True)
+with st.expander("Verificación de condiciones de comparación", icon=":material/verified:"):
+    st.dataframe(pd.DataFrame(comp_exec.condiciones_verificadas), width="stretch", hide_index=True)
 
 if not comp_exec.comparacion_valida:
-    st.error(f" Comparación directa bloqueada: {comp_exec.motivo_invalidez}")
+    st.error(f"Comparación directa bloqueada: {comp_exec.motivo_invalidez}")
     st.info(
         "Para comparar de manera coherente, selecciona algoritmos del mismo grupo de evaluación "
         "(Búsqueda de caminos u Optimización)."
     )
 else:
     st.subheader("Tabla comparativa")
-    st.dataframe(comp_exec.tabla_comparativa, use_container_width=True, hide_index=True)
+    st.dataframe(comp_exec.tabla_comparativa, width="stretch", hide_index=True)
 
     if comp_exec.analisis_criterios:
         st.subheader("Interpretación de criterios (Distancia vs Costo vs Optimalidad)")
@@ -453,7 +468,7 @@ else:
     fig_comp = graficar_comparacion(comp_exec, resultados_exec)
     if fig_comp is not None:
         st.subheader("Gráficas comparativas")
-        st.pyplot(fig_comp, use_container_width=True)
+        st.pyplot(fig_comp, width="stretch")
         plt.close(fig_comp)
 
     st.subheader("Conclusión automática fundamentada")
@@ -464,7 +479,9 @@ else:
         archivo.nombre_archivo, prob, cfg_actual, plan_actual, resultados_exec, comp_exec
     )
     st.download_button(
-        label=" Descargar reporte comparativo del experimento (.md)",
+        label="Descargar reporte del experimento (.md)",
+        icon=":material/download:",
+        type="primary",
         data=reporte_md.encode("utf-8"),
         file_name="reporte_comparativo_experimento.md",
         mime="text/markdown",
