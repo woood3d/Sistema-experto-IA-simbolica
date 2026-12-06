@@ -1,0 +1,1 @@
+{"tipo": "grafo", "dirigido": true, "grafo": {"A": {"B": 2, "C": 4}, "B": {"C": -3}, "C": {}}}
