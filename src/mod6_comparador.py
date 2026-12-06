@@ -12,7 +12,9 @@ Responsabilidad:
   Criterio prioritario -> Resultados medidos -> Algoritmo favorecido -> Justificación -> Empates y limitaciones.
 """
 
+import base64
 from dataclasses import dataclass, field
+import io
 from typing import Dict, List, Optional
 
 import matplotlib.pyplot as plt
@@ -22,6 +24,7 @@ import pandas as pd
 from src.mod1_2_validador import ProblemaValidado
 from src.mod3_preguntas import ConfiguracionUsuario
 from src.mod4_motor_experto import PlanExperimental
+from src.mod5_visualizador import graficar_resultado_individual
 from src.mod5_algoritmos import ResultadoAlgoritmo
 
 
@@ -70,54 +73,62 @@ def _verificar_coherencia(
     mismo_grupo = len(grupos) == 1
     grupo = next(iter(grupos)) if mismo_grupo else "mixto"
 
+    registros = [res.condiciones_ejecucion for res in resultados.values()]
+    registrados = all(registros)
+
+    def _iguales(clave: str) -> bool:
+        return registrados and len({r[clave] for r in registros}) == 1
+
+    if grupo == "busqueda_caminos":
+        metricas_completas = all(
+            r.nodos_expandidos > 0 and (not r.exito or (r.costo_total is not None and r.longitud_camino is not None))
+            for r in resultados.values()
+        )
+        detalle_metricas = "pasos (aristas), costo g(n), nodos expandidos, tiempo (ms) y memoria (KB)"
+    else:
+        metricas_completas = all(r.evaluaciones_objetivo > 0 or r.iteraciones > 0 for r in resultados.values())
+        detalle_metricas = "valor objetivo, iteraciones/generaciones, evaluaciones y tiempo (ms)"
+
+    comprobaciones = [
+        (
+            "Objetivo común",
+            mismo_grupo and _iguales("objetivo") and _iguales("extremos"),
+            f"Grupos: {sorted(grupos)}; objetivo '{cfg.criterio_comparacion}' con los mismos extremos.",
+        ),
+        (
+            "Entradas equivalentes",
+            _iguales("instancia") and _iguales("extremos"),
+            "Huella de instancia: "
+            + ", ".join(sorted({r.get("instancia", "sin registro") for r in registros})),
+        ),
+        (
+            "Configuración documentada",
+            _iguales("parametros") and bool(cfg.preguntas_respuestas),
+            f"Parámetros idénticos entre ejecuciones; {len(cfg.preguntas_respuestas)} respuestas del Módulo 3.",
+        ),
+        ("Métricas consistentes", mismo_grupo and metricas_completas, f"Métricas: {detalle_metricas}."),
+        (
+            "Reproducibilidad",
+            _iguales("semilla") and _iguales("parametros"),
+            "Semilla registrada: " + ", ".join(sorted({r.get("semilla", "sin registro") for r in registros})),
+        ),
+    ]
     condiciones = [
-        {
-            "Condición": "Objetivo común",
-            "Estado": "Cumple" if mismo_grupo else "No cumple (grupos mezclados)",
-            "Detalle": (
-                f"Todos los algoritmos pertenecen al grupo '{grupo}' bajo objetivo '{cfg.criterio_comparacion}'."
-                if mismo_grupo
-                else f"Se mezclaron algoritmos de búsqueda de caminos y optimización ({sorted(grupos)})."
-            ),
-        },
-        {
-            "Condición": "Entradas equivalentes",
-            "Estado": "Cumple",
-            "Detalle": (
-                f"Misma instancia ({prob.tipo_formato}), mismo inicio/objetivo y misma heurística ({cfg.fuente_heuristica})."
-                if prob.tipo_formato != "optimizacion"
-                else "Mismo paisaje discreto ('valores_objetivo') y dominio codificado."
-            ),
-        },
-        {
-            "Condición": "Configuración documentada",
-            "Estado": "Cumple",
-            "Detalle": f"{len(cfg.preguntas_respuestas)} parámetros registrados en el Módulo 3.",
-        },
-        {
-            "Condición": "Métricas consistentes",
-            "Estado": "Cumple" if mismo_grupo else "No cumple",
-            "Detalle": (
-                "Unidades homogéneas: pasos (aristas), costo g(n), nodos expandidos, tiempo (ms) y memoria (KB)."
-                if grupo == "busqueda_caminos"
-                else "Unidades homogéneas: valor objetivo (fitness), iteraciones/generaciones, evaluaciones y tiempo (ms)."
-            ),
-        },
-        {
-            "Condición": "Reproducibilidad",
-            "Estado": "Cumple",
-            "Detalle": f"Ejecución determinista o con semilla aleatoria fijada (semilla={cfg.semilla}).",
-        },
+        {"Condición": nombre, "Estado": "Cumple" if ok else "No cumple", "Detalle": detalle}
+        for nombre, ok, detalle in comprobaciones
     ]
 
+    fallidas = [nombre for nombre, ok, _ in comprobaciones if not ok]
     motivo = ""
     if not mismo_grupo:
         motivo = (
             "No es válido comparar directamente métricas de búsqueda de caminos (costo acumulado g(n)) "
             "con optimización local/evolutiva (evaluación local f(u,v) o fitness) en una misma tabla."
         )
+    elif fallidas:
+        motivo = f"Las ejecuciones no cumplen: {', '.join(fallidas)}."
     return {
-        "valida": mismo_grupo,
+        "valida": not fallidas,
         "grupo": grupo,
         "motivo": motivo,
         "condiciones": condiciones,
@@ -242,7 +253,16 @@ def _comparar_busqueda_caminos(
 
         notas_circunstanciales: List[str] = []
 
-        if cfg.objetivo_usuario == "pocos_pasos":
+        # Sin garantía de costo (pesos negativos o sin costos ni supuesto unitario) el plan compara pasos.
+        costo_no_aplicable = cfg.objetivo_usuario == "costo_minimo" and (
+            not prob.costos_no_negativos
+            or (
+                prob.tipo_formato == "grafo_simple"
+                and not cfg.asumir_costo_unitario
+            )
+        )
+
+        if cfg.objetivo_usuario == "pocos_pasos" or costo_no_aplicable:
             # En distancia mínima (aristas), BFS garantiza optimalidad; DFS puede igualar pasos por orden de vecinos.
             garantizan_pasos = {"BFS"}
             if not prob.tiene_costos_explicitos or prob.tipo_formato == "laberinto":
@@ -627,22 +647,68 @@ def generar_reporte_markdown(
     for r in plan.reglas_activadas:
         lineas.append(f"- **{r.id_regla}:** SI `{r.condicion_if}` ENTONCES `{r.accion_then}` — *{r.justificacion}*")
 
+    lineas.extend(["", "## Condiciones experimentales", ""])
+    lineas.extend(f"- {c}" for c in plan.condiciones_comunes)
+    lineas.extend(["", "### Parámetros y respuestas", ""])
+    lineas.append(_df_a_markdown_seguro(pd.DataFrame(cfg.preguntas_respuestas)))
+    if comp.condiciones_verificadas:
+        lineas.extend(["", "### Verificación de comparabilidad", ""])
+        lineas.append(_df_a_markdown_seguro(pd.DataFrame(comp.condiciones_verificadas)))
+
+    lineas.extend(["", "## Métricas de evaluación", ""])
+    lineas.extend(f"- {m}" for m in plan.metricas_comunes)
+
     lineas.extend(["", "## Tabla Comparativa", ""])
-    if not comp.tabla_comparativa.empty:
+    if comp.comparacion_valida:
         lineas.append(_df_a_markdown_seguro(comp.tabla_comparativa))
+        lineas.extend(["", *(f"- {p}" for p in comp.analisis_criterios)])
+        figura = graficar_comparacion(comp, resultados)
+        if figura is not None:
+            lineas.extend(["", "## Gráficas de desempeño", "", _figura_a_markdown(figura, "Comparación")])
+    else:
+        lineas.append(f"Comparación bloqueada: {comp.motivo_invalidez}")
 
-    lineas.extend(["", "## Conclusión Automática", "", comp.conclusion_completa, ""])
+    lineas.extend(["", "## Ventajas y limitaciones", ""])
+    for alg in resultados:
+        ventaja, limitacion = VENTAJAS_LIMITACIONES[alg]
+        lineas.append(f"- **{alg}.** Ventaja: {ventaja} Limitación: {limitacion}")
 
-    lineas.append("## Resumen Individual por Algoritmo")
+    lineas.extend(["", "## Conclusión Automática", "", comp.conclusion_completa or "Sin conclusión comparativa.", ""])
+
+    lineas.append("## Resultados individuales por algoritmo")
     for alg, res in resultados.items():
         lineas.extend(
             [
+                "",
                 f"### {alg}",
                 f"- **Condición de terminación:** {res.condicion_terminacion}",
                 f"- **Solución / Ruta:** {res.mejor_solucion_str}",
                 f"- **{res.tipo_orden_busqueda}:** `{' -> '.join(res.orden_busqueda)}`",
                 f"- **Tiempo / Memoria:** {res.tiempo_ms} ms / {res.memoria_pico_kb} KB",
                 "",
+                _figura_a_markdown(graficar_resultado_individual(prob, cfg, res), alg),
+                "",
+                _df_a_markdown_seguro(res.tabla_traza),
             ]
         )
     return "\n".join(lineas)
+
+
+def _figura_a_markdown(figura: plt.Figure, titulo: str) -> str:
+    """Incrusta la figura como PNG en base64 para que el reporte sea un solo archivo."""
+    memoria = io.BytesIO()
+    figura.savefig(memoria, format="png", bbox_inches="tight")
+    plt.close(figura)
+    datos = base64.b64encode(memoria.getvalue()).decode("ascii")
+    return f"![{titulo}](data:image/png;base64,{datos})"
+
+
+VENTAJAS_LIMITACIONES = {
+    "BFS": ("garantiza el mínimo de aristas.", "ignora los pesos y puede usar mucha memoria."),
+    "DFS": ("mantiene una frontera reducida en muchos casos.", "no garantiza menos pasos ni menor costo."),
+    "UCS": ("garantiza costo mínimo con pesos no negativos.", "no usa información del destino."),
+    "Greedy Best-First Search": ("se orienta rápido al destino.", "no garantiza costo óptimo."),
+    "A*": ("combina g(n) y h(n); óptimo con h admisible.", "depende de la calidad de la heurística."),
+    "Hill Climbing": ("usa pocas evaluaciones por paso.", "puede detenerse en óptimos locales o mesetas."),
+    "Algoritmo Genético": ("explora varias regiones a la vez.", "no garantiza el óptimo y requiere más evaluaciones."),
+}

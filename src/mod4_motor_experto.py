@@ -66,7 +66,10 @@ def _compatibles_efectivos(
                 "compatible": True,
                 "motivo": f"Heurística h(n) válida disponible (fuente: {cfg.fuente_heuristica}).",
             }
-            if prob.costos_no_negativos:
+            sin_costo = not prob.tiene_costos_explicitos and not cfg.asumir_costo_unitario
+            if sin_costo:
+                comp["A*"] = {"compatible": False, "motivo": "A* necesita costos y se rechazó el costo unitario."}
+            elif prob.costos_no_negativos:
                 comp["A*"] = {
                     "compatible": True,
                     "motivo": (

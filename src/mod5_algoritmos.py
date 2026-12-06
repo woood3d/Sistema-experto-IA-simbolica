@@ -12,6 +12,7 @@ Cada algoritmo genera:
 
 from collections import deque
 from dataclasses import dataclass, field
+import hashlib
 import heapq
 import math
 import random
@@ -53,6 +54,8 @@ class ResultadoAlgoritmo:
     condicion_terminacion: str = ""
     tabla_traza: pd.DataFrame = field(default_factory=pd.DataFrame)
     notas_interpretacion: str = ""
+    # Entradas y parámetros con los que realmente se ejecutó (verificación Sección 9.4)
+    condiciones_ejecucion: Dict[str, str] = field(default_factory=dict)
 
 
 def _formato_coord(coord: Tuple[int, int]) -> str:
@@ -608,10 +611,11 @@ def ejecutar_astar(prob: ProblemaValidado, cfg: ConfiguracionUsuario) -> Resulta
 
             actualizaciones: List[str] = []
             for vecino, w in vecinos_fn(actual):
-                if vecino in cerrados:
-                    continue
                 nuevo_g = g_act + w
                 if nuevo_g < mejor_g.get(vecino, float("inf")):
+                    # Con h admisible pero no consistente un nodo cerrado puede mejorar: se reabre.
+                    reabierto = vecino in cerrados
+                    cerrados.discard(vecino)
                     mejor_g[vecino] = nuevo_g
                     padres[vecino] = actual
                     h_v = h_fn(vecino)
@@ -620,6 +624,7 @@ def ejecutar_astar(prob: ProblemaValidado, cfg: ConfiguracionUsuario) -> Resulta
                     heapq.heappush(heap, (f_v, h_v, contador, nuevo_g, vecino))
                     actualizaciones.append(
                         f"{vecino}: padre={actual}, g={round(nuevo_g, 4)}, f={round(f_v, 4)}"
+                        + (" (reabierto)" if reabierto else "")
                     )
 
             frontera_str = str([(round(f, 4), n) for f, _, _, _, n in sorted(heap)])
@@ -697,6 +702,7 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
 
         while paso < cfg.max_iteraciones_hc:
             paso += 1
+            origen_str = f"x={round(d_min + idx_actual * paso_dom, 4)} ({round(val_actual, 4)})"
             candidatos: List[Tuple[int, float]] = []
             for d in (-1, 1):
                 ni = idx_actual + d
@@ -748,7 +754,7 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
                     filas_traza.append(
                         {
                             "Paso": paso,
-                            "Estado": f"x={round(d_min + idx_actual * paso_dom, 4)} ({round(val_actual, 4)})",
+                            "Estado": origen_str,
                             "Vecinos evaluados": vecinos_str,
                             "Movimiento elegido": mov_str,
                             "Tipo (mejora/lateral/reinicio)": tipo_mov,
@@ -763,7 +769,7 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
             filas_traza.append(
                 {
                     "Paso": paso,
-                    "Estado": f"x={round(d_min + idx_actual * paso_dom, 4)} ({round(val_actual, 4)})",
+                    "Estado": origen_str,
                     "Vecinos evaluados": vecinos_str,
                     "Movimiento elegido": mov_str,
                     "Tipo (mejora/lateral/reinicio)": tipo_mov,
@@ -819,7 +825,7 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
         # En laberinto evaluamos proximidad (distancia al objetivo);
         # en grafo ponderado evaluamos los movimientos f(estado, vecino) directamente.
         valor_actual: Optional[float] = (
-            (-h_fn(estado) if maximizar else h_fn(estado)) if es_lab else None
+            h_fn(estado) if es_lab else None
         )
         mejor_val_global: Optional[float] = valor_actual
         mejor_ruta_global: List[str] = list(ruta_actual)
@@ -837,12 +843,13 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
                 break
 
             paso += 1
+            origen = estado
             raw_vecinos = vecinos_fn(estado)
             candidatos: List[Tuple[str, float]] = []
             for vec, peso in raw_vecinos:
                 if vec in visitados_trayectoria:
                     continue
-                eval_v = (-h_fn(vec) if maximizar else h_fn(vec)) if es_lab else peso
+                eval_v = h_fn(vec) if es_lab else peso
                 candidatos.append((vec, eval_v))
                 evaluaciones += 1
 
@@ -858,13 +865,13 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
                     estado = rng.choice(nodos_libres)
                     ruta_actual = [estado]
                     visitados_trayectoria = {estado}
-                    valor_actual = (-h_fn(estado) if maximizar else h_fn(estado)) if es_lab else None
+                    valor_actual = h_fn(estado) if es_lab else None
                     laterales_seg = 0
                     estados_eval.append(estado)
                     filas_traza.append(
                         {
                             "Paso": paso,
-                            "Estado": estado,
+                            "Estado": origen,
                             "Vecinos evaluados": vecinos_str,
                             "Movimiento elegido": f"Reinicio en {estado}",
                             "Tipo (mejora/lateral/reinicio)": "reinicio",
@@ -878,7 +885,7 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
                 filas_traza.append(
                     {
                         "Paso": paso,
-                        "Estado": estado,
+                        "Estado": origen,
                         "Vecinos evaluados": vecinos_str,
                         "Movimiento elegido": "Detenido",
                         "Tipo (mejora/lateral/reinicio)": "óptimo local",
@@ -923,7 +930,7 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
                     estado = nuevo_ini
                     ruta_actual = [estado]
                     visitados_trayectoria = {estado}
-                    valor_actual = (-h_fn(estado) if maximizar else h_fn(estado)) if es_lab else None
+                    valor_actual = h_fn(estado) if es_lab else None
                     laterales_seg = 0
                     mov_str = f"De {estado_prev} reinicio a {estado}"
                 else:
@@ -932,7 +939,7 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
                     filas_traza.append(
                         {
                             "Paso": paso,
-                            "Estado": estado,
+                            "Estado": origen,
                             "Vecinos evaluados": vecinos_str,
                             "Movimiento elegido": mov_str,
                             "Tipo (mejora/lateral/reinicio)": tipo_mov,
@@ -952,7 +959,7 @@ def ejecutar_hill_climbing(prob: ProblemaValidado, cfg: ConfiguracionUsuario) ->
             filas_traza.append(
                 {
                     "Paso": paso,
-                    "Estado": estado,
+                    "Estado": origen,
                     "Vecinos evaluados": vecinos_str,
                     "Movimiento elegido": mov_str,
                     "Tipo (mejora/lateral/reinicio)": tipo_mov,
@@ -1171,6 +1178,21 @@ EJECUTORES = {
 }
 
 
+def _registrar_condiciones(prob: ProblemaValidado, cfg: ConfiguracionUsuario) -> Dict[str, str]:
+    """Toma una huella de la instancia y la configuración usadas en una ejecución."""
+    instancia = repr((prob.tipo_formato, prob.adyacencia, prob.matriz, prob.datos_optimizacion))
+    parametros = {
+        k: v for k, v in vars(cfg).items() if k not in ("preguntas_respuestas", "advertencias", "errores")
+    }
+    return {
+        "instancia": hashlib.sha256(instancia.encode("utf-8")).hexdigest()[:12],
+        "objetivo": cfg.objetivo_usuario,
+        "extremos": repr((cfg.nodo_inicio, cfg.nodo_objetivo, cfg.inicio_laberinto, cfg.objetivo_laberinto)),
+        "parametros": repr(sorted(parametros.items())),
+        "semilla": str(cfg.semilla),
+    }
+
+
 def ejecutar_experimento(
     prob: ProblemaValidado,
     cfg: ConfiguracionUsuario,
@@ -1180,5 +1202,7 @@ def ejecutar_experimento(
     resultados: Dict[str, ResultadoAlgoritmo] = {}
     for alg in algoritmos:
         if alg in EJECUTORES:
+            registro = _registrar_condiciones(prob, cfg)
             resultados[alg] = EJECUTORES[alg](prob, cfg)
+            resultados[alg].condiciones_ejecucion = registro
     return resultados

@@ -71,6 +71,7 @@ OBJETIVOS_POR_FORMATO: Dict[str, List[Tuple[str, str]]] = {
         ("pocos_pasos", "Camino con menor número de pasos / aristas (BFS vs DFS)"),
         ("costo_minimo", "Camino de menor costo asumiendo costo unitario = 1"),
         ("exploracion_comparada", "Comparar estrategias de exploración (orden y expansión)"),
+        ("exploracion_heuristica", "Evaluar búsqueda guiada por una h(n) propia (Greedy / A*)"),
     ],
     "grafo_ponderado": [
         ("costo_minimo", "Camino de menor costo total (UCS / A* si hay heurística)"),
@@ -107,10 +108,30 @@ def obtener_opciones_objetivo(prob: ProblemaValidado) -> List[Tuple[str, str]]:
     return OBJETIVOS_POR_FORMATO.get(prob.tipo_formato, [])
 
 
+def puede_cargar_heuristica(
+    prob: ProblemaValidado,
+    objetivo_usuario: str,
+    nodo_objetivo: Optional[str] = None,
+    destino_confirmado: bool = False,
+) -> bool:
+    """Indica si falta una h(n) válida para el destino y el usuario puede aportarla."""
+    if prob.tipo_formato not in ("grafo_simple", "grafo_ponderado", "grafo_heuristico"):
+        return False
+    if objetivo_usuario not in ("exploracion_heuristica", "costo_minimo"):
+        return False
+    if not prob.tiene_heuristica or not prob.heuristica_no_negativa:
+        return True
+    if not prob.objetivo_heuristica:
+        return not destino_confirmado
+    return nodo_objetivo is not None and nodo_objetivo != prob.objetivo_heuristica
+
+
 def obtener_preguntas_contextuales(
     prob: ProblemaValidado,
     objetivo_usuario: str,
     desea_cargar_heuristica: bool = False,
+    nodo_objetivo: Optional[str] = None,
+    destino_confirmado: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Construye de manera progresiva la lista exacta de preguntas que deben hacerse
@@ -215,6 +236,21 @@ def obtener_preguntas_contextuales(
                 }
             )
 
+        if (
+            prob.tiene_heuristica
+            and not prob.objetivo_heuristica
+            and objetivo_usuario in ("exploracion_heuristica", "costo_minimo")
+        ):
+            preguntas.append(
+                {
+                    "id": "confirmar_heuristica_destino",
+                    "etiqueta": "¿La h(n) del archivo está calculada respecto al nodo objetivo seleccionado?",
+                    "tipo": "bool",
+                    "valor_sugerido": False,
+                    "ayuda": "El JSON no indica 'objetivo_heuristica'. Sin confirmación no se usan Greedy ni A*.",
+                }
+            )
+
         if (not prob.tiene_costos_explicitos) and objetivo_usuario == "costo_minimo":
             preguntas.append(
                 {
@@ -225,25 +261,24 @@ def obtener_preguntas_contextuales(
                 }
             )
 
-        if objetivo_usuario in ("exploracion_heuristica", "costo_minimo") and prob.tiene_costos_explicitos:
-            if not prob.tiene_heuristica:
+        if puede_cargar_heuristica(prob, objetivo_usuario, nodo_objetivo, destino_confirmado):
+            preguntas.append(
+                {
+                    "id": "desea_cargar_heuristica",
+                    "etiqueta": "¿Dispones de valores heurísticos h(n) respecto al destino y deseas ingresarlos?",
+                    "tipo": "bool",
+                    "valor_sugerido": False,
+                    "ayuda": "Si no dispones de h(n), el sistema descartará Greedy/A* y usará técnicas no informadas.",
+                }
+            )
+            if desea_cargar_heuristica:
                 preguntas.append(
                     {
-                        "id": "desea_cargar_heuristica",
-                        "etiqueta": "¿Dispones de valores heurísticos h(n) respecto al destino y deseas ingresarlos?",
-                        "tipo": "bool",
-                        "valor_sugerido": False,
-                        "ayuda": "Si no dispones de h(n), el sistema descartará Greedy/A* y usará técnicas no informadas.",
+                        "id": "heuristica_manual_json",
+                        "etiqueta": "Ingresa h(n) en formato JSON para cada nodo (ej. {\"A\": 3, \"B\": 0})",
+                        "tipo": "json_heuristica",
                     }
                 )
-                if desea_cargar_heuristica:
-                    preguntas.append(
-                        {
-                            "id": "heuristica_manual_json",
-                            "etiqueta": "Ingresa h(n) en formato JSON para cada nodo (ej. {\"A\": 3, \"B\": 0})",
-                            "tipo": "json_heuristica",
-                        }
-                    )
 
     if objetivo_usuario in ("optimizacion_local", "optimizacion_comparada"):
         preguntas.extend(
@@ -253,7 +288,12 @@ def obtener_preguntas_contextuales(
                     "etiqueta": "Criterio de optimización para evaluaciones locales",
                     "tipo": "select",
                     "opciones": ["maximizar", "minimizar"],
-                    "valor_sugerido": "maximizar",
+                    "valor_sugerido": "minimizar" if prob.tipo_formato == "laberinto" else "maximizar",
+                    "ayuda": (
+                        "En laberinto se evalúa la distancia al objetivo: minimizar acerca, maximizar aleja."
+                        if prob.tipo_formato == "laberinto"
+                        else None
+                    ),
                 },
                 {
                     "id": "permitir_laterales",
@@ -506,20 +546,7 @@ def construir_y_validar_configuracion(
                 }
             )
 
-        if prob.tiene_heuristica:
-            if cfg.nodo_objetivo and prob.objetivo_heuristica and cfg.nodo_objetivo != prob.objetivo_heuristica:
-                cfg.advertencias.append(
-                    f"La heurística del JSON fue definida para '{prob.objetivo_heuristica}', "
-                    f"pero el objetivo seleccionado es '{cfg.nodo_objetivo}'. "
-                    "Se deshabilita el uso automático de esa h(n) para evitar estimaciones inválidas."
-                )
-                cfg.heuristica_disponible = False
-                cfg.fuente_heuristica = "ninguna"
-            else:
-                cfg.heuristica_disponible = True
-                cfg.heuristica = dict(prob.heuristica)
-                cfg.fuente_heuristica = "json"
-        elif respuestas.get("desea_cargar_heuristica", False):
+        if respuestas.get("desea_cargar_heuristica", False):
             raw_h = respuestas.get("heuristica_manual_json", "")
             try:
                 h_dict = json.loads(raw_h) if isinstance(raw_h, str) else raw_h
@@ -547,6 +574,28 @@ def construir_y_validar_configuracion(
                         cfg.fuente_heuristica = "usuario"
             except Exception as exc:
                 cfg.errores.append(f"No se pudo interpretar la heurística ingresada: {exc}")
+        elif prob.tiene_heuristica:
+            sin_destino = not prob.objetivo_heuristica
+            if not prob.heuristica_no_negativa:
+                cfg.advertencias.append(
+                    "La heurística del JSON tiene valores negativos: se deshabilitan Greedy y A*."
+                )
+            elif sin_destino and not respuestas.get("confirmar_heuristica_destino", False):
+                cfg.advertencias.append(
+                    "No se confirmó que la h(n) del JSON corresponda al objetivo elegido: no se utilizará."
+                )
+            elif cfg.nodo_objetivo and prob.objetivo_heuristica and cfg.nodo_objetivo != prob.objetivo_heuristica:
+                cfg.advertencias.append(
+                    f"La heurística del JSON fue definida para '{prob.objetivo_heuristica}', "
+                    f"pero el objetivo seleccionado es '{cfg.nodo_objetivo}'. "
+                    "Se deshabilita el uso automático de esa h(n) para evitar estimaciones inválidas."
+                )
+                cfg.heuristica_disponible = False
+                cfg.fuente_heuristica = "ninguna"
+            else:
+                cfg.heuristica_disponible = True
+                cfg.heuristica = dict(prob.heuristica)
+                cfg.fuente_heuristica = "json"
 
     if objetivo_usuario in ("optimizacion_local", "optimizacion_evolutiva", "optimizacion_comparada"):
         sentido = respuestas.get("sentido_optimizacion", "maximizar")

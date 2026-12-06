@@ -11,6 +11,7 @@ Flujo obligatorio de 6 módulos:
 6. Comparación cuantitativa coherente y conclusión automática fundamentada.
 """
 
+import hashlib
 from typing import Dict, Optional
 
 import matplotlib.pyplot as plt
@@ -28,6 +29,7 @@ from src.mod3_preguntas import (
     construir_y_validar_configuracion,
     obtener_opciones_objetivo,
     obtener_preguntas_contextuales,
+    puede_cargar_heuristica,
 )
 from src.mod4_motor_experto import PlanExperimental, ejecutar_motor_inferencia
 from src.mod5_algoritmos import ResultadoAlgoritmo, ejecutar_experimento
@@ -116,6 +118,18 @@ if archivo_subido is None:
 archivo: ArchivoCargado = cargar_desde_bytes(archivo_subido.name, archivo_subido.getvalue())
 st.session_state["archivo_cargado"] = archivo
 
+
+def _descartar_inferencia() -> None:
+    """Elimina plan y resultados que ya no corresponden a las entradas actuales."""
+    for clave in ("config_usuario", "plan_experimental", "resultados_ejecucion", "comparacion", "respuestas_validadas"):
+        st.session_state[clave] = None
+
+
+huella = hashlib.sha256(archivo_subido.name.encode("utf-8") + b"\0" + archivo_subido.getvalue()).hexdigest()[:12]
+if st.session_state.get("huella_archivo") != huella:
+    _descartar_inferencia()
+    st.session_state["huella_archivo"] = huella
+
 col_m1a, col_m1b = st.columns([2, 1])
 with col_m1a:
     st.write(f"**Archivo recibido:** `{archivo.nombre_archivo}` ({archivo.tamano_bytes} bytes)")
@@ -184,23 +198,27 @@ objetivo_sel = st.selectbox(
     "¿Cuál es el objetivo principal de tu experimento?",
     options=[cod for cod, _ in opciones_obj],
     format_func=lambda c: etiquetas_obj[c],
-    key="sel_objetivo_m3",
+    key=f"sel_objetivo_m3_{huella}",
 )
 
+destino_sel = st.session_state.get(f"q_nodo_objetivo_{huella}", prob.objetivo_heuristica)
+confirmado = bool(st.session_state.get(f"q_confirmar_heuristica_destino_{huella}", False))
 desea_h_flag = False
-if (
-    prob.tipo_formato in ("grafo_ponderado",)
-    and objetivo_sel in ("exploracion_heuristica", "costo_minimo")
-    and not prob.tiene_heuristica
-):
+if puede_cargar_heuristica(prob, objetivo_sel, destino_sel, confirmado):
     desea_h_flag = st.checkbox(
         "¿Dispones de valores heurísticos h(n) respecto al destino y deseas ingresarlos manualmente?",
         value=False,
-        key="chk_heuristica_manual",
-        help="Si no los ingresas, el sistema no inventará heurísticas y descartará Greedy/A*.",
+        key=f"chk_heuristica_manual_{huella}_{destino_sel}",
+        help="Si no los ingresas, el sistema no inventará heurísticas.",
     )
 
-preguntas = obtener_preguntas_contextuales(prob, objetivo_sel, desea_cargar_heuristica=desea_h_flag)
+preguntas = obtener_preguntas_contextuales(
+    prob,
+    objetivo_sel,
+    desea_cargar_heuristica=desea_h_flag,
+    nodo_objetivo=destino_sel,
+    destino_confirmado=confirmado,
+)
 respuestas_m3 = {"objetivo_usuario": objetivo_sel}
 if desea_h_flag:
     respuestas_m3["desea_cargar_heuristica"] = True
@@ -225,11 +243,11 @@ for q in preguntas:
             def_val = q.get("valor_sugerido", opciones[0])
             idx_def = opciones.index(def_val) if def_val in opciones else 0
             respuestas_m3[qid] = st.selectbox(
-                q["etiqueta"], options=opciones, index=idx_def, help=ayuda, key=f"q_{qid}"
+                q["etiqueta"], options=opciones, index=idx_def, help=ayuda, key=f"q_{qid}_{huella}"
             )
         elif tipo == "bool":
             respuestas_m3[qid] = st.checkbox(
-                q["etiqueta"], value=bool(q.get("valor_sugerido", False)), help=ayuda, key=f"q_{qid}"
+                q["etiqueta"], value=bool(q.get("valor_sugerido", False)), help=ayuda, key=f"q_{qid}_{huella}"
             )
         elif tipo == "int":
             respuestas_m3[qid] = st.number_input(
@@ -238,7 +256,7 @@ for q in preguntas:
                 value=int(q.get("valor_sugerido", 1)),
                 step=1,
                 help=ayuda,
-                key=f"q_{qid}",
+                key=f"q_{qid}_{huella}",
             )
         elif tipo == "float":
             respuestas_m3[qid] = st.number_input(
@@ -248,7 +266,7 @@ for q in preguntas:
                 value=float(q.get("valor_sugerido", 1.0)),
                 step=0.05 if q.get("max") == 1.0 else 0.5,
                 help=ayuda,
-                key=f"q_{qid}",
+                key=f"q_{qid}_{huella}",
             )
         elif tipo == "coordenada":
             st.markdown(f"**{q['etiqueta']}**")
@@ -257,11 +275,11 @@ for q in preguntas:
             def_c = 0 if "inicio" in qid else q["max_col"]
             with c1:
                 r_val = st.number_input(
-                    f"Fila ({qid})", min_value=0, max_value=q["max_fila"], value=def_r, step=1, key=f"r_{qid}"
+                    f"Fila ({qid})", min_value=0, max_value=q["max_fila"], value=def_r, step=1, key=f"r_{qid}_{huella}"
                 )
             with c2:
                 c_val = st.number_input(
-                    f"Columna ({qid})", min_value=0, max_value=q["max_col"], value=def_c, step=1, key=f"c_{qid}"
+                    f"Columna ({qid})", min_value=0, max_value=q["max_col"], value=def_c, step=1, key=f"c_{qid}_{huella}"
                 )
             respuestas_m3[qid] = (int(r_val), int(c_val))
         elif tipo == "json_heuristica":
@@ -270,12 +288,17 @@ for q in preguntas:
                 q["etiqueta"],
                 value=str(ejemplo_h).replace("'", '"'),
                 height=110,
-                key=f"q_{qid}",
+                key=f"q_{qid}_{huella}_{destino_sel}",
             )
+
+if st.session_state.get("respuestas_validadas") not in (None, respuestas_m3):
+    _descartar_inferencia()
+    st.info("Cambiaste los parámetros: vuelve a validarlos para actualizar el experimento.")
 
 if st.button(" Validar parámetros e inferir experimento (Módulo 4)", type="primary"):
     cfg: ConfiguracionUsuario = construir_y_validar_configuracion(prob, respuestas_m3)
     st.session_state["config_usuario"] = cfg
+    st.session_state["respuestas_validadas"] = dict(respuestas_m3)
     if cfg.valido:
         plan: PlanExperimental = ejecutar_motor_inferencia(prob, cfg)
         st.session_state["plan_experimental"] = plan

@@ -215,20 +215,25 @@ def _analizar_topologia_grafo(
     visitados_ciclo: Set[str] = set()
     tiene_ciclos_nd = tiene_autolazos
 
-    def dfs_nd(u: str, padre: Optional[str]) -> bool:
-        visitados_ciclo.add(u)
-        for v in undirected[u]:
-            if v not in visitados_ciclo:
-                if dfs_nd(v, u):
+    def dfs_nd(raiz: str) -> bool:
+        # Iterativo para no agotar la pila de recursión en grafos profundos.
+        visitados_ciclo.add(raiz)
+        pila: List[Tuple[str, Optional[str]]] = [(raiz, None)]
+        while pila:
+            u, padre = pila.pop()
+            for v in undirected[u]:
+                if v == padre:
+                    continue
+                if v in visitados_ciclo:
                     return True
-            elif v != padre:
-                return True
+                visitados_ciclo.add(v)
+                pila.append((v, u))
         return False
 
     if not tiene_ciclos_nd:
         for nodo in nodos:
             if nodo not in visitados_ciclo:
-                if dfs_nd(nodo, None):
+                if dfs_nd(nodo):
                     tiene_ciclos_nd = True
                     break
 
@@ -238,14 +243,20 @@ def _analizar_topologia_grafo(
     estado: Dict[str, int] = {u: 0 for u in nodos}
     tiene_ciclos_d = tiene_autolazos
 
-    def dfs_d(u: str) -> bool:
-        estado[u] = 1
-        for v in adyacencia[u]:
-            if estado[v] == 1:
+    def dfs_d(raiz: str) -> bool:
+        estado[raiz] = 1
+        pila = [(raiz, iter(adyacencia[raiz]))]
+        while pila:
+            u, pendientes = pila[-1]
+            v = next(pendientes, None)
+            if v is None:
+                estado[u] = 2
+                pila.pop()
+            elif estado[v] == 1:
                 return True
-            if estado[v] == 0 and dfs_d(v):
-                return True
-        estado[u] = 2
+            elif estado[v] == 0:
+                estado[v] = 1
+                pila.append((v, iter(adyacencia[v])))
         return False
 
     if not tiene_ciclos_d:
